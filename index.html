@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>내 M98 안경</title>
+<style>
+:root{color-scheme:light;--bg:#e9eef0;--ink:#17262c;--sub:#536970;--lens:#fff;--line:#17262c;--btn:#0d6b72;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101a1e;--ink:#e6f0f1;--sub:#93a9ae;--lens:#1a2a30;--line:#a9c3c8;--btn:#5cc7c9;--on:#07191b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Apple SD Gothic Neo",sans-serif;padding:24px 20px 40px}
+main{max-width:440px;margin:auto}
+h1{font-size:24px;margin:0 0 20px}
+.glasses{display:flex;align-items:center}
+.lens{flex:1;aspect-ratio:1.15;border:5px solid var(--line);border-radius:38% 38% 48% 48%;background:var(--lens);display:grid;place-content:center;text-align:center}
+.lens b{font-size:30px}.lens span{color:var(--sub);font-size:13px}
+.bridge{width:22px;height:5px;background:var(--line)}
+button{width:100%;min-height:52px;margin:24px 0 8px;border:0;border-radius:26px;background:var(--btn);color:var(--on);font:600 17px/1 inherit;font-family:inherit}
+button:disabled{opacity:.5}
+#msg{min-height:3.2em;color:var(--sub)}
+h2{font-size:16px;margin:20px 0 6px}
+pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:280px;overflow:auto;border-top:1px solid var(--sub);padding-top:8px;margin:0}
+</style></head><body><main>
+<h1>내 M98 안경</h1>
+<div class="glasses">
+<div class="lens"><b id="bat">--</b><span>배터리</span></div><div class="bridge"></div>
+<div class="lens"><b id="state">꺼짐</b><span>연결</span></div></div>
+<button id="go">안경 연결하기</button>
+<div id="msg" role="status">EYEVUE 앱을 완전히 끄고, nRF Connect에서도 Disconnect를 누른 뒤 시작하세요.</div>
+<h2>안경이 보낸 값</h2><pre id="log">아직 없어요.</pre>
+</main>
+<script>
+const U=s=>`0000${s}-0000-1000-8000-00805f9b34fb`;
+const $=id=>document.getElementById(id);
+let device,lines=[],audio=0;
+function add(t){lines.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+t);lines=lines.slice(0,60);$('log').textContent=lines.join('\n')}
+function setOn(on){$('state').textContent=on?'켜짐':'꺼짐';$('go').textContent=on?'연결 끊기':'안경 연결하기'}
+function receive(tag,e){
+  const v=e.target.value, b=[...new Uint8Array(v.buffer,v.byteOffset,v.byteLength)];
+  const ours=b[0]===0xac&&b[1]===0x55;
+  if(ours&&b[4]===0x46){audio++;return}
+  // AC 55 00 04 53 00 XX 합계
+  if(ours&&b.length===8&&b[3]===4&&b[4]===0x53&&((b[4]+b[5]+b[6])&255)===b[7]&&b[6]<=100){
+    $('bat').textContent=b[6]+'%';$('msg').textContent='배터리 값을 받았어요.'}
+  add(tag+'  '+b.slice(0,24).map(x=>x.toString(16).padStart(2,'0')).join(' ').toUpperCase()+(b.length>24?' … ('+b.length+'바이트)':''));
+}
+$('go').onclick=async()=>{
+  if(device&&device.gatt.connected){device.gatt.disconnect();return}
+  if(!navigator.bluetooth){$('msg').textContent='이 브라우저는 블루투스를 못 써요. Bluefy 앱에서 이 주소를 열어 주세요.';return}
+  $('go').disabled=true;
+  try{
+    device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'M98'}],optionalServices:[U('aa12')]});
+    device.ongattserverdisconnected=()=>{setOn(false);$('bat').textContent='--';$('msg').textContent='연결이 끊겼어요. 다시 연결할 수 있어요.'};
+    $('msg').textContent='연결하는 중이에요.';
+    const server=await device.gatt.connect();
+    const service=await server.getPrimaryService(U('aa12'));
+    for(const id of ['aa14','aa15']){
+      const c=await service.getCharacteristic(U(id));
+      c.addEventListener('characteristicvaluechanged',e=>receive(id.toUpperCase(),e));
+      await c.startNotifications();
+    }
+    setOn(true);$('msg').textContent='연결됐어요. 배터리 값이 올 때까지 기다려 주세요. 바로 안 올 수도 있어요.';
+  }catch(err){
+    if(device&&device.gatt.connected)device.gatt.disconnect();
+    $('msg').textContent='연결하지 못했어요. 안경 전원과 다른 앱의 연결을 확인하고 다시 눌러 주세요. ('+err.message+')';
+  }finally{$('go').disabled=false}
+};
+</script></body></html>
