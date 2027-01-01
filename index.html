@@ -37,14 +37,16 @@ const $=id=>document.getElementById(id);
 let device,cmd,lines=[],audio=0;
 function add(t){lines.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+t);lines=lines.slice(0,60);$('log').textContent=lines.join('\n')}
 // 52 58 길이(2) 종류: 97=전체 크기, 98=위치+조각, 99=끝
-let buf,parts;
+let buf,parts,base;
 function photo(b){
   const len=b[2]*256+b[3], num=((b[5]<<24)|(b[6]<<16)|(b[7]<<8)|b[8])>>>0;
   if(b[4]===0x97){
-    if(num>0&&num<2000000){buf=new Uint8Array(num);parts=new Map();$('msg').textContent='사진을 받는 중이에요.'}
+    if(num>0&&num<2000000){buf=new Uint8Array(num);parts=new Map();base=null;$('msg').textContent='사진을 받는 중이에요.'}
   }else if(b[4]===0x98&&buf){
     const data=b.slice(9,4+len-1);
-    if(num+data.length<=buf.length){buf.set(data,num);parts.set(num,data.length)}
+    if(base===null)base=num; // 위치 번호는 이전 사진에서 이어지므로 첫 조각을 0으로 잡음
+    const at=num-base;
+    if(at>=0&&at+data.length<=buf.length){buf.set(data,at);parts.set(at,data.length)}
   }else if(b[4]===0x99&&buf){
     const got=[...parts.values()].reduce((a,c)=>a+c,0);
     if($('pic').src)URL.revokeObjectURL($('pic').src);
