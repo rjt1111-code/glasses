@@ -19,7 +19,7 @@ button:disabled{opacity:.5}
 h2{font-size:16px;margin:20px 0 6px}
 pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:280px;overflow:auto;border-top:1px solid var(--sub);padding-top:8px;margin:0}
 </style></head><body><main>
-<h1>내 M98 안경 <small style="font-size:14px">버전 7</small></h1>
+<h1>내 M98 안경 <small style="font-size:14px">버전 8</small></h1>
 <div class="glasses">
 <div class="lens"><b id="bat">--</b><span>배터리</span></div><div class="bridge"></div>
 <div class="lens"><b id="state">꺼짐</b><span>연결</span></div></div>
@@ -27,15 +27,12 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:280px;ov
 <button id="shot" disabled>사진 찍기</button>
 <div id="msg" role="status">EYEVUE 앱을 완전히 끄고, nRF Connect에서도 Disconnect를 누른 뒤 시작하세요.</div>
 <img id="pic" alt="안경으로 찍은 미리보기 사진" hidden style="width:100%;border-radius:16px">
-<button id="copy" style="margin:12px 0">사진 원본 데이터 복사</button>
-<textarea id="dump" readonly hidden style="width:100%;height:120px"></textarea>
-<h2>안경이 보낸 값</h2><pre id="log">아직 없어요.</pre>
+<button id="save" hidden>사진 저장</button>
 </main>
 <script>
 const U=s=>`0000${s}-0000-1000-8000-00805f9b34fb`;
 const $=id=>document.getElementById(id);
-let device,cmd,lines=[],audio=0;
-function add(t){lines.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+t);lines=lines.slice(0,60);$('log').textContent=lines.join('\n')}
+let device,cmd;
 // 52 58 길이(2) 종류: 97=전체 크기, 98=위치+조각, 99=끝
 let buf,parts,base;
 function photo(b){
@@ -49,20 +46,16 @@ function photo(b){
     if(at>=0&&at+data.length<=buf.length){buf.set(data,at);parts.set(at,data.length)}
   }else if(b[4]===0x99&&buf){
     const got=[...parts.values()].reduce((a,c)=>a+c,0);
-    if($('pic').src)URL.revokeObjectURL($('pic').src);
-    if(got===buf.length){$('pic').src=URL.createObjectURL(new Blob([buf],{type:'image/jpeg'}));$('pic').hidden=false}
-    else $('pic').hidden=true;
-    const info='받음 '+got+' / '+buf.length+'바이트, 조각 '+parts.size+'개';
-    $('msg').textContent=(got===buf.length?'사진을 받았어요. ':'사진 일부가 빠졌어요. ')+info;
-    add('진단  '+info+', 위치 '+[...parts.keys()].sort((x,y)=>x-y).map(x=>x.toString(16)).join(','));
+    if(got===buf.length){last=new Blob([buf],{type:'image/jpeg'});const r=new FileReader();r.onload=()=>{$('pic').src=r.result};r.readAsDataURL(last);$('pic').hidden=false;$('save').hidden=false}
+    else{$('pic').hidden=true;$('save').hidden=true}
+    $('msg').textContent=got===buf.length?'사진을 받았어요.':'사진 일부가 빠졌어요. 다시 찍어 주세요.';
     buf=null;
   }
 }
 // 잘려서 들어온 값을 이어 붙인 뒤, 완성된 조각(52 58 … 58 52)만 꺼냄
-let q=[],raw=[];
+let q=[],last;
 function stream(b){
-  if(b[0]===0x52&&b[1]===0x58&&b[4]===0x97){raw=[];q=[]}
-  raw.push(b.map(x=>x.toString(16).padStart(2,'0')).join(''));
+  if(b[0]===0x52&&b[1]===0x58&&b[4]===0x97)q=[];
   q.push(...b);
   while(q.length>=4){
     if(q[0]!==0x52||q[1]!==0x58){q.shift();continue}
@@ -76,13 +69,12 @@ function setOn(on){if(!on)q=[];$('shot').disabled=!on;$('state').textContent=on?
 function receive(tag,e){
   const v=e.target.value, b=[...new Uint8Array(v.buffer,v.byteOffset,v.byteLength)];
   const ours=b[0]===0xac&&b[1]===0x55;
-  if(ours&&b[4]===0x46){audio++;return}
+  if(ours&&b[4]===0x46)return;
   if(tag==='AA15'){stream(b);return}
   // AC 55 00 04 53 00 XX 합계
   if(ours&&b.length===8&&b[3]===4&&b[4]===0x53&&((b[4]+b[5]+b[6])&255)===b[7]&&b[6]<=100){
     $('bat').textContent=b[6]+'%';$('msg').textContent='배터리 값을 받았어요.'}
   if(ours&&b.length===7&&b[4]===0x22&&b[5]===1)$('msg').textContent='안경이 촬영 요청을 받았어요.';
-  add(tag+'  '+b.slice(0,24).map(x=>x.toString(16).padStart(2,'0')).join(' ').toUpperCase()+(b.length>24?' … ('+b.length+'바이트)':''));
 }
 $('go').onclick=async()=>{
   if(device&&device.gatt.connected){device.gatt.disconnect();return}
@@ -113,10 +105,12 @@ $('shot').onclick=async()=>{
   catch(err){$('msg').textContent='요청을 보내지 못했어요. 다시 연결해 주세요. ('+err.message+')'}
   setTimeout(()=>{$('shot').disabled=!(device&&device.gatt.connected)},3000);
 };
-$('copy').onclick=async()=>{
-  if(!raw.length){$('msg').textContent='먼저 사진을 한 번 찍어 주세요.';return}
-  const t=raw.join('\n');
-  try{await navigator.clipboard.writeText(t);$('msg').textContent='복사했어요. 채팅에 붙여넣어 보내주세요.'}
-  catch(e){$('dump').hidden=false;$('dump').value=t;$('dump').select();$('msg').textContent='아래 칸의 글을 전체 선택해서 복사해 주세요.'}
+$('save').onclick=async()=>{
+  const tip='사진을 길게 눌러 저장해 주세요.';
+  try{
+    const file=new File([last],'m98-'+Date.now()+'.jpg',{type:'image/jpeg'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return}
+    $('msg').textContent=tip;
+  }catch(e){if(e.name!=='AbortError')$('msg').textContent=tip}
 };
 </script></body></html>
