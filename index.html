@@ -35,7 +35,7 @@ const $=id=>document.getElementById(id);
 let device,cmd,lines=[],audio=0;
 function add(t){lines.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+t);lines=lines.slice(0,60);$('log').textContent=lines.join('\n')}
 // 52 58 길이(2) 종류: 97=전체 크기, 98=위치+조각, 99=끝
-let buf,parts,short;
+let buf,parts,short,seen={};
 function photo(b){
   const len=b[2]*256+b[3], num=((b[5]<<24)|(b[6]<<16)|(b[7]<<8)|b[8])>>>0;
   if(b[4]===0x97){
@@ -47,11 +47,11 @@ function photo(b){
   }else if(b[4]===0x99&&buf){
     const got=[...parts.values()].reduce((a,c)=>a+c,0);
     if($('pic').src)URL.revokeObjectURL($('pic').src);
-    $('pic').src=URL.createObjectURL(new Blob([buf],{type:'image/jpeg'}));
-    $('pic').hidden=false;
+    if(got===buf.length){$('pic').src=URL.createObjectURL(new Blob([buf],{type:'image/jpeg'}));$('pic').hidden=false}
+    else $('pic').hidden=true;
     const info='받음 '+got+' / '+buf.length+'바이트, 조각 '+parts.size+'개, 길이 안 맞는 조각 '+short+'개';
     $('msg').textContent=(got===buf.length?'사진을 받았어요. ':'사진 일부가 빠졌어요. ')+info;
-    add('진단  '+info+', 위치 '+[...parts.keys()].sort((x,y)=>x-y).map(x=>x.toString(16)).join(','));
+    add('진단  '+info+', 들어온 것 '+Object.entries(seen).map(([k,n])=>k+'×'+n).join(' ')+', 위치 '+[...parts.keys()].sort((x,y)=>x-y).map(x=>x.toString(16)).join(','));
     buf=null;
   }
 }
@@ -60,6 +60,11 @@ function receive(tag,e){
   const v=e.target.value, b=[...new Uint8Array(v.buffer,v.byteOffset,v.byteLength)];
   const ours=b[0]===0xac&&b[1]===0x55;
   if(ours&&b[4]===0x46){audio++;return}
+  if(tag==='AA15'){ // 들어온 조각을 종류:길이별로 셈
+    if(b[4]===0x97)seen={};
+    const k=(b[0]===0x52&&b[1]===0x58&&b[4]!==undefined?b[4].toString(16):'기타')+':'+b.length;
+    seen[k]=(seen[k]||0)+1;
+  }
   if(tag==='AA15'&&b[0]===0x52&&b[1]===0x58){photo(b);return}
   // AC 55 00 04 53 00 XX 합계
   if(ours&&b.length===8&&b[3]===4&&b[4]===0x53&&((b[4]+b[5]+b[6])&255)===b[7]&&b[6]<=100){
