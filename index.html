@@ -26,6 +26,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:280px;ov
 <button id="go">안경 연결하기</button>
 <button id="shot" disabled>사진 찍기</button>
 <div id="msg" role="status">EYEVUE 앱을 완전히 끄고, nRF Connect에서도 Disconnect를 누른 뒤 시작하세요.</div>
+<img id="pic" alt="안경으로 찍은 미리보기 사진" hidden style="width:100%;border-radius:16px">
 <h2>안경이 보낸 값</h2><pre id="log">아직 없어요.</pre>
 </main>
 <script>
@@ -33,11 +34,31 @@ const U=s=>`0000${s}-0000-1000-8000-00805f9b34fb`;
 const $=id=>document.getElementById(id);
 let device,cmd,lines=[],audio=0;
 function add(t){lines.unshift(new Date().toLocaleTimeString('ko-KR')+'  '+t);lines=lines.slice(0,60);$('log').textContent=lines.join('\n')}
+// 52 58 길이(2) 종류: 97=전체 크기, 98=위치+조각, 99=끝
+let buf,parts;
+function photo(b){
+  const len=b[2]*256+b[3], num=((b[5]<<24)|(b[6]<<16)|(b[7]<<8)|b[8])>>>0;
+  if(b[4]===0x97){
+    if(num>0&&num<2000000){buf=new Uint8Array(num);parts=new Map();$('msg').textContent='사진을 받는 중이에요.'}
+  }else if(b[4]===0x98&&buf){
+    const data=b.slice(9,4+len-1);
+    if(num+data.length<=buf.length){buf.set(data,num);parts.set(num,data.length)}
+  }else if(b[4]===0x99&&buf){
+    const got=[...parts.values()].reduce((a,c)=>a+c,0);
+    if(got===buf.length){
+      if($('pic').src)URL.revokeObjectURL($('pic').src);
+      $('pic').src=URL.createObjectURL(new Blob([buf],{type:'image/jpeg'}));
+      $('pic').hidden=false;$('msg').textContent='사진을 받았어요.';
+    }else $('msg').textContent='사진 일부가 빠졌어요. 다시 찍어 주세요.';
+    buf=null;
+  }
+}
 function setOn(on){$('shot').disabled=!on;$('state').textContent=on?'켜짐':'꺼짐';$('go').textContent=on?'연결 끊기':'안경 연결하기'}
 function receive(tag,e){
   const v=e.target.value, b=[...new Uint8Array(v.buffer,v.byteOffset,v.byteLength)];
   const ours=b[0]===0xac&&b[1]===0x55;
   if(ours&&b[4]===0x46){audio++;return}
+  if(tag==='AA15'&&b[0]===0x52&&b[1]===0x58){photo(b);return}
   // AC 55 00 04 53 00 XX 합계
   if(ours&&b.length===8&&b[3]===4&&b[4]===0x53&&((b[4]+b[5]+b[6])&255)===b[7]&&b[6]<=100){
     $('bat').textContent=b[6]+'%';$('msg').textContent='배터리 값을 받았어요.'}
